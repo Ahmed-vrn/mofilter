@@ -14,6 +14,7 @@
 #   VPN_EXTRA_SOURCES  1 to add the Russia-focused lists
 #   VPN_DEEP           1 to also fetch the very large general lists
 #   VPN_AUTO_DISCOVER  set 1 to enable the live Russia hunt (off by default)
+#   VPN_PUBLISH        set 0 to skip GitHub publishing (on by default)
 #   VPN_REFRESH_SOURCES 1 to also re-check sources again inside run.py
 #   VPN_GITHUB_TOKEN / GITHUB_TOKEN  optional: raises GitHub API rate limit
 #   VPN_LIMIT          limit links for a quick/trial run (0 = full)
@@ -61,14 +62,14 @@ mkdir -p "$(dirname "$LOG")" "$OUT"
     echo "done $(date -Is)  (stable=$n)"
     # Publish the fresh list: the single Desktop file (used by the hourly
     # sync job) and the GitHub subscription that Throne downloads.
-    if [ "${VPN_PUBLISH:-0}" = "1" ]; then
+    if [ "${VPN_PUBLISH:-1}" = "1" ]; then
       SINGLE="${VPN_SINGLE_OUT:-$HOME/Desktop/vpn-servers.txt}"
       cp "$OUT/working_stable_unique.txt" "$SINGLE"
       echo "[publish] $SINGLE ($n servers)"
       python3 "$SKILL_DIR/scripts/github_sync.py" --file "$SINGLE" --public --quiet ||
         echo "[github] sync skipped/failed (exit $?)"
     else
-      echo "[publish] skipped (VPN_PUBLISH=0)"
+      echo "[publish] skipped (VPN_PUBLISH=0 — أُوقف النشر التلقائي صراحةً)"
     fi
     # Optionally push the fresh list into a Throne/Nekoray-style client DB.
     # Gated by VPN_THRONE_SYNC=1 so the skill stays client-agnostic by default.

@@ -38,6 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
 APP_VERSION = "1.5.0"
+APP_NAME = "Ahmed H Levant co"
 
 # A fresh fetch can yield 30k+ links; cap a plain "full" run by default.
 FULL_LIMIT_DEFAULT = max(1, int(os.environ.get("VPN_FULL_LIMIT", "300")))
@@ -84,6 +85,13 @@ RAW_LINKS = os.path.join(DATA_DIR, "webapp-raw-links.txt")
 # المصدر الحقيقي هو سجل sources_ru.py (أساسي + موسّع + مكتشف من GitHub).
 # All public sources removed at the user's request (2026-11-27).
 RU_EXTRA_SOURCES = []
+
+# قائمة المصادر لعرضها في لوحة التحكم (مستقلة عن سكربت الجلب)
+sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
+try:
+    import common as DASH_COMMON
+except Exception:
+    DASH_COMMON = None
 
 # يجلب الاشتراكات الحديثة، يدمجها مع المخزّنة، ثم يكتب الملف المدمج
 FETCH_CODE = r"""
@@ -181,6 +189,12 @@ def current_servers_file():
 # وإلا انكسر شريط التقدم صامتًا. لا تغيّر هذا التنسيق في run.py
 # دون تحديث STAGE_RE هنا.
 STAGE_RE = re.compile(r"==\s*(\d)\s*/\s*6")
+STAGE2B_RE = re.compile(r"==\s*2b\s*/\s*6")
+ROUND_RE = re.compile(r"جولة\s*(\d)")
+STAGE_PROGRESS = {
+    "0": 8, "1": 15, "2": 22, "2b": 58,
+    "3": 68, "4": 82, "5": 90, "6": 96,
+}
 EMOJI_FLAG_RE = re.compile(
     "[\U0001F1E6-\U0001F1FF]{2}"
 )
@@ -301,6 +315,37 @@ def load_servers():
         item = parse_link(line)
         if item:
             out.append(item)
+    return out
+
+
+def load_sources():
+    """Configured sources + last fetch health, for the dashboard."""
+    urls = []
+    try:
+        urls = list(DASH_COMMON.DEFAULT_SOURCES)
+    except Exception:
+        pass
+    health = {}
+    try:
+        with open(os.path.join(DATA_DIR, "source_health.json"), encoding="utf-8") as fh:
+            report = json.load(fh)
+        for item in report.get("detail", []):
+            if item.get("url"):
+                health[item["url"]] = item
+    except Exception:
+        pass
+    out = []
+    for url in urls:
+        info = health.get(url, {})
+        short = url.replace("https://", "").replace("/raw/", "/")[:92]
+        out.append({
+            "url": url,
+            "short": short,
+            "ok": info.get("ok", True) is not False,
+            "new": info.get("new"),
+            "links": info.get("links"),
+            "error": info.get("error"),
+        })
     return out
 
 
@@ -436,7 +481,7 @@ def repo_url(cfg=None):
 
 
 def load_settings():
-    defaults = {"auto_sync": False, "rus_limit": FULL_LIMIT_DEFAULT, "deep": False}
+    defaults = {"auto_sync": True, "rus_limit": FULL_LIMIT_DEFAULT, "deep": False}
     try:
         with open(SETTINGS_FILE, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -530,6 +575,7 @@ class Runner:
         self.ended = 0.0
         self.exit_code = None
         self.stage = ""
+        self.progress = 0
         self.lines = deque(maxlen=4000)
         self.reader = None
         self._stop_requested = False
@@ -569,6 +615,7 @@ class Runner:
                 "elapsed": int(time.time() - self.started) if self.started else 0,
                 "exit_code": self.exit_code,
                 "stage": self.stage,
+                "progress": self.progress,
                 "pid": self.proc.pid if running and self.proc else None,
             }
 
@@ -596,6 +643,7 @@ class Runner:
         self.lines.clear()
         self.exit_code = None
         self.stage = ""
+        self.progress = 0
         self.started = time.time()
         self.ended = 0.0
         self.mode = mode
@@ -738,7 +786,15 @@ class Runner:
                     continue
                 match = STAGE_RE.search(line)
                 if match:
-                    self.stage = "%s/6" % match.group(1)
+                    n = match.group(1)
+                    self.stage = "%s/6" % n
+                    self.progress = STAGE_PROGRESS.get(n, 10)
+                elif STAGE2B_RE.search(line):
+                    self.stage = "2b/6"
+                    self.progress = STAGE_PROGRESS["2b"]
+                round_match = ROUND_RE.search(line)
+                if round_match and self.stage == "2/6":
+                    self.progress = 22 + min(4, int(round_match.group(1))) * 9
                 self.lines.append(line)
                 if log_fh:
                     try:
@@ -770,13 +826,13 @@ class Runner:
             self.log("أُعيدت القائمة السابقة تلقائيًا (%s)" % reason)
         elif code == 0:
             self.log("انتهى التشغيل بنجاح — %d سيرفر" % count_lines(SERVERS_FILE))
-            if self.limited:
-                self.log("نتيجة جزئية (حد الفحص) — لم يُنشر تلقائيًا إلى GitHub")
-            elif load_settings().get("auto_sync", False) and github_config().get("token"):
+            if load_settings().get("auto_sync", True) and github_config().get("token"):
+                self.log("نشر تلقائي إلى GitHub بعد التحديث الناجح")
                 start_sync(force=False)
         else:
             self.log("انتهى التشغيل برمز %s" % code)
         self.stage = "done" if code == 0 else "failed"
+        self.progress = 100 if code == 0 else self.progress
         with self.lock:
             self.proc = None
             self.active = False
@@ -920,7 +976,7 @@ HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>مفلتر السيرفرات — لوحة التحكم</title>
+<title>Ahmed H Levant co — لوحة التحكم</title>
 <link rel="icon" type="image/png" href="data:image/png;base64,__ICON__">
 <link rel="apple-touch-icon" href="data:image/png;base64,__ICON__">
 <style>
@@ -1059,9 +1115,22 @@ HTML = r"""<!DOCTYPE html>
   .console .ln.ok{color:#5ee6a8}
   .console .ln.stage{color:#2ec4b6;font-weight:700}
   .console .ln.msg{color:#e8eef7}
-  .progress{height:3px;background:#101a2b;overflow:hidden}
+  .progress{height:5px;background:#101a2b;overflow:hidden;border-radius:4px}
   .progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--teal),var(--blue));
               transition:width .5s}
+  .progresswrap{display:flex;align-items:center;gap:10px;padding:9px 14px 11px;border-top:1px solid var(--line);direction:ltr}
+  .progresswrap .progress{flex:1}
+  .progtext{min-width:42px;text-align:left;direction:ltr;color:var(--teal);font-size:11px;font-weight:700}
+  .sources-card{margin-top:16px}
+  .src-list{max-height:210px;overflow:auto;margin-top:10px}
+  .src-row{display:flex;align-items:center;gap:9px;padding:7px 9px;border-bottom:1px solid var(--line);font-size:11px}
+  .src-row:last-child{border-bottom:0}
+  .src-dot{width:7px;height:7px;border-radius:50%;background:var(--dim);flex:none}
+  .src-dot.ok{background:var(--green)}
+  .src-dot.bad{background:var(--red)}
+  .src-url{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+           direction:ltr;text-align:left;color:var(--mut)}
+  .src-new{color:var(--teal);font-size:10px;direction:ltr;white-space:nowrap}
 
   /* downloads */
   .files{display:flex;gap:9px;flex-wrap:wrap;margin-top:16px}
@@ -1096,7 +1165,7 @@ HTML = r"""<!DOCTYPE html>
       <svg viewBox="0 0 24 24" fill="none"><path d="M12 3l7 2.4v5.4c0 4.6-3 7.8-7 9.2-4-1.4-7-4.6-7-9.2V5.4z" stroke="#2ec4b6" stroke-width="1.7"/><path d="M9.2 12l2 2 3.6-3.8" stroke="#5b8cff" stroke-width="1.7"/></svg>
     </div>
     <div class="brand">
-      <h1>VPN Working List</h1>
+      <h1>Ahmed H Levant co</h1>
       <p>لوحة تحكم محلية — فحص وتجميع السيرفرات العاملة</p>
     </div>
     <div class="spacer"></div>
@@ -1164,7 +1233,10 @@ HTML = r"""<!DOCTYPE html>
       <label class="auto"><input type="checkbox" id="autoSync" checked> نشر تلقائي بعد كل تحديث ناجح</label>
       <span id="syncInfo">آخر نشر: —</span>
     </div>
-    <div class="progress"><i id="progBar"></i></div>
+    <div class="progresswrap">
+      <span class="progtext" id="progPct">0%</span>
+      <div class="progress"><i id="progBar"></i></div>
+    </div>
   </div>
 
   <div class="grid" style="margin-top:16px">
@@ -1199,6 +1271,15 @@ HTML = r"""<!DOCTYPE html>
       </h2>
       <div class="console" id="console"></div>
     </div>
+  </div>
+
+  <div class="card sources-card">
+    <h2>
+      <svg viewBox="0 0 24 24" fill="none"><path d="M4 6h16M4 11h16M4 16h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="19" cy="16" r="2" stroke="currentColor" stroke-width="1.5"/></svg>
+      مصادر السيرفرات
+      <span class="count" id="srcCount"></span>
+    </h2>
+    <div class="src-list" id="srcList"><div class="empty">لا توجد مصادر لعرضها</div></div>
   </div>
 
   <div class="files">
@@ -1256,10 +1337,33 @@ HTML = r"""<!DOCTYPE html>
     state.running = s.running;
     var sb = $("btnSync"); if(sb) sb.disabled = s.running || (window.__sync && window.__sync.running);
 
-    var pct = 0;
-    if(s.running && s.stage && /^\d\/6$/.test(s.stage)){ pct = parseInt(s.stage) / 6 * 100; }
+    var pct = Math.max(0, Math.min(100, Math.round(s.progress || 0)));
     if(!s.running && s.exit_code === 0){ pct = 100; }
     $("progBar").style.width = pct + "%";
+    var pt = $("progPct"); if(pt) pt.textContent = (s.running ? pct + "%" : (s.exit_code === 0 ? "100%" : "0%"));
+  }
+
+  function renderSources(list){
+    var box = $("srcList"), cnt = $("srcCount");
+    if(!box) return;
+    if(!list || !list.length){
+      box.innerHTML = '<div class="empty">لا توجد مصادر لعرضها</div>';
+      if(cnt) cnt.textContent = "";
+      return;
+    }
+    var ok = list.filter(function(s){ return s.ok; }).length;
+    if(cnt) cnt.textContent = ok + "/" + list.length;
+    box.innerHTML = list.map(function(s){
+      var d = s.ok ? "ok" : "bad";
+      var extra = [];
+      if(typeof s.links === "number") extra.push(s.links + " رابط");
+      if(typeof s.new === "number") extra.push("+" + s.new + " جديد");
+      if(s.error) extra.push(esc(s.error));
+      return '<div class="src-row">' +
+        '<span class="src-dot ' + d + '"></span>' +
+        '<span class="src-url" title="' + esc(s.url) + '">' + esc(s.short || s.url) + '</span>' +
+        '<span class="src-new">' + esc(extra.join(" · ")) + '</span></div>';
+    }).join("");
   }
 
   function renderServers(){
@@ -1308,6 +1412,7 @@ HTML = r"""<!DOCTYPE html>
       $("stUpdatedSub").textContent = d.stats.updated_size ? d.stats.updated_size : "لا يوجد ملف";
       $("portText").textContent = "127.0.0.1:" + d.port;
       window.__gh = !!d.github;
+      if(d.sources){ renderSources(d.sources); }
       if(d.sync){ window.__sync = d.sync; renderSync(d.sync, d.repo_url); }
       if(d.settings){
         var cb = $("autoSync"); if(document.activeElement !== cb) cb.checked = !!d.settings.auto_sync;
@@ -1724,9 +1829,10 @@ class Handler(BaseHTTPRequestHandler):
             working = None
         return {
             "ok": True,
-            "app": {"name": "VPN Working List", "version": APP_VERSION},
+            "app": {"name": APP_NAME, "version": APP_VERSION},
             "port": self.server.server_port,
             "run": RUNNER.snapshot(),
+            "sources": load_sources(),
             "stats": {
                 "total": total,
                 "stable": stable,
@@ -1777,7 +1883,7 @@ def free_port(start):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="VPN Working List — تطبيق ويب محلي")
+    ap = argparse.ArgumentParser(description=APP_NAME + " — تطبيق ويب محلي")
     ap.add_argument("--port", type=int, default=8080, help="المنفذ (افتراضي 8080)")
     ap.add_argument("--no-open", action="store_true", help="لا تفتح المتصفح تلقائيًا")
     ap.add_argument("--version", action="version", version="vpn-web-app " + APP_VERSION)
@@ -1793,7 +1899,7 @@ def main():
     server.daemon_threads = True
     url = "http://127.0.0.1:%d/" % port
 
-    print("VPN Working List — تطبيق الويب")
+    print(APP_NAME + " — تطبيق الويب")
     print("  الرابط : %s" % url)
     print("  المنفذ : %d" % port)
     print("  المهارة: %s" % ("موجودة" if os.path.isfile(RUN_PY) else "غير مثبتة"))

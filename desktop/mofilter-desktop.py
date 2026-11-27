@@ -23,7 +23,7 @@ import time
 import urllib.request
 
 VERSION = "1.5.0"
-NAME = "مفلتر السيرفرات"
+NAME = "Ahmed H Levant co"
 
 HOME = os.path.expanduser("~")
 XDG_DATA = os.path.expanduser(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"))
@@ -113,7 +113,7 @@ def _die_with_parent():
 def start_server(port):
     script = app_script()
     if not script:
-        notify("لم يُعثر على vpn-web-app.py — أعد تشغيل حزمة «مفلتر السيرفرات».")
+        notify("لم يُعثر على vpn-web-app.py — أعد تشغيل حزمة «%s»." % NAME)
         return None
     os.makedirs(APP_HOME, exist_ok=True)
     out = open(LOG_FILE, "a", encoding="utf-8")
