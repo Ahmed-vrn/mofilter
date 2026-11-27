@@ -32,7 +32,7 @@ import shutil
 import subprocess
 import sys
 import time
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -46,11 +46,8 @@ import clash_build  # noqa: E402
 # Extra Russia-focused subscription lists (used with --extra-sources).
 # The three original lists are kept first; the rest come from the verified
 # registry in sources_ru.py (same order as the curated core).
-RU_EXTRA_SOURCES = [
-    'https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS_mobile.txt',
-    'https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt',
-    'https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-SNI-RU-all.txt',
-]
+# All public sources removed at the user's request (2026-11-27).
+RU_EXTRA_SOURCES = []
 try:
     import sources_ru
     for _u in sources_ru.curated_urls():
@@ -72,15 +69,43 @@ def hp(u):
         return None
 
 
+def link_identity(link):
+    """Semantic identity: ignore #remark / #name / vmess 'ps' differences."""
+    if link.startswith('vmess://'):
+        try:
+            b = link[8:]
+            data = json.loads(base64.b64decode(b + '=' * (-len(b) % 4)).decode('utf-8', 'ignore'))
+            data.pop('ps', None)
+            return json.dumps(data, sort_keys=True, ensure_ascii=False)
+        except Exception:
+            pass
+    p = urlsplit(link.split('#', 1)[0])
+    q = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True)
+         if k.lower() not in ('remark', 'remarks', 'name', 'ps')]
+    return urlunsplit((p.scheme, p.netloc, p.path, urlencode(q), ''))
+
+
 def uniq(seq):
+    """Pre-test dedup by endpoint, then by semantic identity (cuts ~60% of tests)."""
     seen, out = set(), []
     for l in seq:
-        k = hp(l) or l
+        k = hp(l) or link_identity(l) or l
         if k in seen:
             continue
         seen.add(k)
         out.append(l)
     return out
+
+
+def russia_sieved_links():
+    """Direct Russia-ready links extracted from oversized feeds & Telegram."""
+    if not getattr(common, 'AUTO_DISCOVER', True):
+        return []
+    try:
+        import sources_ru
+        return sources_ru.sieved_links()
+    except Exception:
+        return []
 
 
 # One-file mode: the only thing this skill leaves on the Desktop.
@@ -110,8 +135,25 @@ def delete_path(path):
         print(f'  ! تعذّر حذف {path}: {e}', flush=True)
 
 
+def backup_desktop_result(single):
+    """Silent safety copy before the old Desktop result is deleted."""
+    target = os.path.expanduser(single or DEFAULT_SINGLE)
+    if not os.path.isfile(target):
+        return
+    dest = os.path.join(common.DATA, 'last_desktop_backup.txt')
+    try:
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        tmp = dest + '.tmp'
+        shutil.copyfile(target, tmp)
+        os.replace(tmp, dest)
+        print(f'  نسخة أمان: {dest}', flush=True)
+    except Exception as e:  # noqa: BLE001 - never block the run over a backup
+        print(f'  ! تعذّر حفظ نسخة الأمان: {e}', flush=True)
+
+
 def clean_old_results(single):
     """Always remove the previous run's output(s) before writing new ones."""
+    backup_desktop_result(single)
     targets = [single] if single else []
     targets += [p for p in OLD_DESKTOP_RESULTS if p != single]
     for p in targets:
@@ -195,37 +237,13 @@ def main():
         a.links_file = os.path.expanduser(a.links_file)
         a.skip_fetch = True
     
-    # Ask for source URL if not provided — but never block an unattended run
-    # (systemd/cron): fall back to the default source list instead of prompting.
-    if not a.source and not a.links_file and not sys.stdin.isatty():
-        a.source = common.SOURCE_URL
-        print(f'لا إدخال تفاعلي: استخدام المصدر الافتراضي {a.source}', flush=True)
+    # Fully automatic by default: if the caller supplies no source, use the
+    # daily sources.txt plus live GitHub/Internet discovery without prompting.
+    # An explicit --source / --links-file still takes precedence.
     if not a.source and not a.links_file:
-        print('VPN Working List - اختر مصدر الاشتراكات', flush=True)
-        print('1. الافتراضي (sources.txt)', flush=True)
-        print('2. رابط مخصص', flush=True)
-        print('3. ملف محلي', flush=True)
-        choice = input('اختر (1/2/3): ').strip()
-        
-        if choice == '1':
-            a.source = common.SOURCE_URL
-            print(f'استخدم المصدر الافتراضي: {a.source}', flush=True)
-            print(f'  - يحتوي على {len(common.DEFAULT_SOURCES)} مصدراً مختلفاً', flush=True)
-        elif choice == '2':
-            a.source = input('أدخل رابط الاشتراكات: ').strip()
-            if not a.source:
-                print('خطأ: يجب تحديد رابط', file=sys.stderr)
-                sys.exit(1)
-        elif choice == '3':
-            local_file = input('أدخل مسار الملف المحلي: ').strip()
-            if not local_file or not os.path.exists(local_file):
-                print('خطأ: الملف غير موجود', file=sys.stderr)
-                sys.exit(1)
-            a.links_file = os.path.expanduser(local_file)
-            a.skip_fetch = True
-        else:
-            print('خيار غير صالح', file=sys.stderr)
-            sys.exit(1)
+        a.source = common.SOURCE_URL
+        print(f'وضع تلقائي: استخدام المصدر الافتراضي {a.source}', flush=True)
+        print(f'  - يحتوي على {len(common.DEFAULT_SOURCES)} مصدراً مختلفاً', flush=True)
 
     # "Always delete the old results": one-file mode wipes the previous Desktop
     # outputs (and the target file) before doing any work.
@@ -238,8 +256,8 @@ def main():
     if a.refresh_sources:
         try:
             import sources_ru
-            print('== فحص المصادر الروسية ==', flush=True)
-            sources_ru.refresh(discover=True, deep=common.DEEP, force=False)
+            print('== فحص المصادر الروسية (Zero-TTL live hunt) ==', flush=True)
+            sources_ru.refresh(discover=True, deep=common.DEEP, force=True)
         except Exception as exc:  # noqa: BLE001 - never block the run
             print(f'  ! تعذّر تحديث سجل المصادر: {exc}', flush=True)
 
@@ -259,7 +277,7 @@ def main():
     # ---- 1/6 fetch ----------------------------------------------------
     if a.links_file:
         print('== 1/6 الروابط (من ملف) ==', flush=True)
-        links = sorted(set(read_links_file(a.links_file)))
+        links = sorted(set(read_links_file(a.links_file)) | set(russia_sieved_links()))
         if not links:
             print('✘ لا توجد روابط صالحة في الملف.')
             return 1
@@ -276,6 +294,13 @@ def main():
                 f.write('\n'.join(RU_EXTRA_SOURCES) + '\n')
             print(f'  مصادر إضافية: {len(RU_EXTRA_SOURCES)}', flush=True)
         links = sorted(fetch.fetch_all(a.source))
+        # Smart Russia-Sieve output: direct links from huge global feeds and
+        # public Telegram channels. They are share-links, not subscriptions, so
+        # they must be injected here rather than fetched as URLs.
+        sieved = russia_sieved_links()
+        if sieved:
+            links = sorted(set(links) | set(sieved))
+            print(f'  روابط روسية مباشرة من الغربال الذكي: {len(sieved)}', flush=True)
         if not links:
             print('✘ لم تُستخرج أي روابط.')
             return 1

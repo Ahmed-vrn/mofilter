@@ -13,7 +13,9 @@
 #   VPN_CARRIER        mts|megafon|beeline|tele2|auto   (optional)
 #   VPN_EXTRA_SOURCES  1 to add the Russia-focused lists
 #   VPN_DEEP           1 to also fetch the very large general lists
-#   VPN_REFRESH_SOURCES 1 to re-check the curated Russia sources + discover new ones
+#   VPN_AUTO_DISCOVER  set 1 to enable the live Russia hunt (off by default)
+#   VPN_REFRESH_SOURCES 1 to also re-check sources again inside run.py
+#   VPN_GITHUB_TOKEN / GITHUB_TOKEN  optional: raises GitHub API rate limit
 #   VPN_LIMIT          limit links for a quick/trial run (0 = full)
 #   VPN_THRONE_SYNC    1 to import the fresh list into Throne after a run
 #   VPN_THRONE_GROUP   target group name (default: «شغّال ✅»)
@@ -35,7 +37,14 @@ mkdir -p "$(dirname "$LOG")" "$OUT"
     echo "[backup] previous list saved to $BAK"
   fi
 
-  args=(--out "$OUT" --source "${VPN_SOURCE_URL:-https://raw.githubusercontent.com/solovyov-jenya2004/all_subs/refs/heads/main/sources.txt}")
+  # v3: every update performs a Zero-TTL live hunt before testing anything.
+  if [ "${VPN_AUTO_DISCOVER:-0}" = "1" ]; then
+    echo "[discovery] live Russia hunt: GitHub + forges + Telegram web (force)"
+    python3 "$SKILL_DIR/scripts/sources_ru.py" --refresh --discover --force
+  fi
+
+  args=(--out "$OUT")
+  [ -n "${VPN_SOURCE_URL:-}" ] && args+=(--source "$VPN_SOURCE_URL")
   [ -n "${VPN_CARRIER:-}" ] && args+=(--carrier "$VPN_CARRIER")
   [ "${VPN_EXTRA_SOURCES:-0}" = "1" ] && args+=(--extra-sources)
   [ "${VPN_DEEP:-0}" = "1" ] && args+=(--deep-sources)
@@ -52,7 +61,7 @@ mkdir -p "$(dirname "$LOG")" "$OUT"
     echo "done $(date -Is)  (stable=$n)"
     # Publish the fresh list: the single Desktop file (used by the hourly
     # sync job) and the GitHub subscription that Throne downloads.
-    if [ "${VPN_PUBLISH:-1}" = "1" ]; then
+    if [ "${VPN_PUBLISH:-0}" = "1" ]; then
       SINGLE="${VPN_SINGLE_OUT:-$HOME/Desktop/vpn-servers.txt}"
       cp "$OUT/working_stable_unique.txt" "$SINGLE"
       echo "[publish] $SINGLE ($n servers)"

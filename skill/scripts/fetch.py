@@ -14,11 +14,13 @@ original lists are never modified; they are simply extended.
 import base64
 import concurrent.futures as cf
 import html
+import ipaddress
 import json
 import os
 import re
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -36,24 +38,64 @@ TRAILING = '.,;:!?)]}>"\'`'
 HEALTH = os.path.join(common.DATA, 'source_health.json')
 
 
+def jsdelivr_mirror(url):
+    """raw.githubusercontent.com/... -> cdn.jsdelivr.net/gh/... (RU ISP fallback)."""
+    m = re.match(r'^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/(.+)$', url)
+    if not m:
+        return None
+    owner, repo, rest = m.groups()
+    parts = rest.split('/', 1)
+    if len(parts) != 2:
+        return None
+    ref, path = parts
+    if ref == 'refs' and path.startswith('heads/'):
+        remainder = path[len('heads/'):]
+        ref, _, path = remainder.partition('/')
+    return 'https://cdn.jsdelivr.net/gh/%s/%s@%s/%s' % (owner, repo, ref, path)
+
+
+def safe_url(url):
+    """Reject bogon/private/loopback targets found in untrusted remote feeds."""
+    try:
+        p = urllib.parse.urlsplit(url)
+        if p.scheme not in ('http', 'https') or not p.hostname:
+            return False
+        host = p.hostname.lower().strip('[]')
+        if host in ('localhost', 'localhost.localdomain') or host.endswith(('.local', '.internal')):
+            return False
+        try:
+            ip = ipaddress.ip_address(host)
+            return not (ip.is_private or ip.is_loopback or ip.is_link_local or
+                        ip.is_reserved or ip.is_multicast or ip.is_unspecified)
+        except ValueError:
+            return host not in ('metadata.google.internal',)
+    except Exception:
+        return False
+
+
 def http_get(url, timeout=None, retries=None):
     timeout = common.FETCH_TIMEOUT if timeout is None else timeout
     retries = common.FETCH_RETRIES if retries is None else retries
+    urls = [url]
+    mirror = jsdelivr_mirror(url)
+    if mirror:
+        urls.append(mirror)
     last = None
-    for attempt in range(retries + 1):
-        try:
-            req = urllib.request.Request(url, headers={
-                'User-Agent': common.USER_AGENT,
-                'Cache-Control': 'no-cache',
-                'Pragma': 'no-cache',
-                'Accept': '*/*',
-            })
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read()
-        except Exception as e:
-            last = e
-            if attempt < retries:
-                time.sleep(1.5 ** attempt)
+    for target in urls:
+        for attempt in range(retries + 1):
+            try:
+                req = urllib.request.Request(target, headers={
+                    'User-Agent': common.USER_AGENT,
+                    'Cache-Control': 'no-cache',
+                    'Pragma': 'no-cache',
+                    'Accept': '*/*',
+                })
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    return r.read()
+            except Exception as e:
+                last = e
+                if attempt < retries:
+                    time.sleep(1.5 ** attempt)
     raise last
 
 
@@ -146,8 +188,16 @@ def _ru_sources(deep=False):
 
 def source_urls(source_url):
     """Fetch the source list and return the subscription URLs to download."""
-    print(f'  مصدر القائمة: {source_url}', flush=True)
-    text = http_text(source_url)
+    if not source_url:
+        print('  لا يوجد فهرس خارجي — المصادر المدمجة فقط', flush=True)
+        text = ''
+    else:
+        print(f'  مصدر القائمة: {source_url}', flush=True)
+        try:
+            text = http_text(source_url)
+        except Exception as e:  # noqa: BLE001 - DNS/network outage must not abort the run
+            print(f'  ! تعذّر جلب قائمة المصادر ({type(e).__name__}) — استخدام السجل المخبّأ', flush=True)
+            text = ''
     urls = []
 
     # Add URLs from the source file
@@ -172,7 +222,8 @@ def source_urls(source_url):
             urls.append(u)
 
     for u in _ru_sources(deep=common.DEEP):
-        urls.append(u)
+        if safe_url(u):  # SSRF guard for URLs harvested from remote feeds
+            urls.append(u)
 
     # Extra sources from the user's file (never overwritten by the app).
     if os.path.exists(common.EXTRA):
@@ -232,7 +283,7 @@ def fetch_all(source_url=None, workers=None):
         if not found:
             for u2 in URL_RE.findall(raw)[:50]:
                 u2 = _normalize(html.unescape(u2).rstrip(TRAILING))
-                if not u2:
+                if not u2 or not safe_url(u2):
                     continue
                 try:
                     found |= extract_links(http_text(u2))

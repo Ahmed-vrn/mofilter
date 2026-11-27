@@ -39,17 +39,30 @@ Outputs go to `VPN_DATA` (default `~/.local/share/vpn-list/`):
 | `carrier_report.json` | per-run stats |
 | `source_health.json` | last fetch: every subscription, its link count and error |
 | `sources_ru_verified.txt` / `sources_ru_discovered.txt` | Russia source registry cache |
-| `sources_ru_report.json` | probe report (links + RU-SNI share per source) |
+| `sources_ru_sieved_links.txt` | direct RU-ready links rescued from oversized feeds & Telegram |
+| `last_desktop_backup.txt` | safety copy of the previous Desktop result |
+| `sources_ru_report.json` | v3 report: RU score, Reality/XHTTP share, sieved count, errors |
 | `clash.yaml` / `clash_simple.yaml` | Clash/Mihomo configs of the stable servers |
 
 ## Pipeline
 
+0. **live discovery (v3)** — `sources_ru.py` hunts fresh (`pushed:>=7d`) GitHub
+   repos, their git trees and 1-hop README links; Codeberg, GitLab, GitVerse and
+   GitFlic; and public `t.me/s/<channel>` pages. Every candidate feed is scored
+   0–100 (`RU-SNI share × 65 + anti-TSPU share × 35`). Feeds with >800 links are
+   not discarded: the Smart Russia-Sieve extracts only links with Russian
+   whitelist SNI or Reality/XHTTP/Hysteria2/SS-2022 into
+   `sources_ru_sieved_links.txt`, which `run.py` injects directly into the test
+   set. `raw.githubusercontent.com` failures transparently retry via jsDelivr.
+   An optional `GITHUB_TOKEN`/`VPN_GITHUB_TOKEN` only raises the API rate limit.
 1. **fetch** — re-download the source list, then every subscription, decode
    base64 bodies, follow one level of URL indirection, extract share-links.
    Extraction accepts links at any position (markdown, JSON, HTML, YAML-like
-   lists) and strips wrapping quotes/punctuation. The original default lists
-   are extended with the verified Russia registry and a bounded GitHub
-   discovery cache; dead sources are recorded but never abort the run.
+   lists) and strips wrapping quotes/punctuation. Harvested URLs are SSRF-checked
+   (bogon/private/loopback rejected). The original default lists are extended
+   with the verified Russia registry and the live discovery cache; dead sources
+   are recorded but never abort the run. Semantic dedup ignores `#remark`
+   differences and vmess `ps` labels before testing.
 2. **filter** (Russia) — drop links the cores cannot build (missing host,
    port, uuid) and links whose SNI is not acceptable for the chosen carrier
    profile. When only a slice is tested, links with a Russian whitelist SNI are

@@ -38,40 +38,26 @@ BIN = os.environ.get('VPN_BIN', os.path.join(DATA, 'bin'))
 SB = os.path.join(BIN, 'sing-box')
 XRAY = os.path.join(BIN, 'xray')
 
-SOURCE_URL = os.environ.get(
-    'VPN_SOURCE',
-    'https://raw.githubusercontent.com/solovyov-jenya2004/all_subs/refs/heads/main/sources.txt')
+# All public subscription sources were removed at the user's request (2026-11-27).
+# VPN_SOURCE can still be overridden via the environment for a one-off manual run.
+SOURCE_URL = os.environ.get('VPN_SOURCE', '')
 EXTRA = os.environ.get('VPN_EXTRA', os.path.join(DATA, 'extra_sources.txt'))
 
-# Default sources list (includes both original and additional sources)
+# Sources added at the user's request (2026-11-27).
+# Only lists that yielded working links in live tests are kept here.
 DEFAULT_SOURCES = [
-    # Original sources provided by user
-    'https://raw.githubusercontent.com/vladvarp/Prometheus/refs/heads/main/WhiteList/vless.txt',
-    'https://raw.githubusercontent.com/flaafix/AetrisVPN/refs/heads/main/AetrisVPN.txt',
-    'https://raw.githubusercontent.com/zieng2/wl/refs/heads/main/vless_lite.txt',
-    'https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/refs/heads/main/WHITE-CIDR-RU-checked.txt',
-    'https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/refs/heads/main/Vless-Reality-White-Lists-Rus-Mobile.txt',
-    'https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/refs/heads/main/WHITE-SNI-RU-all.txt',
-    'https://raw.githubusercontent.com/gooseteam-hackers/GooseVPN/refs/heads/main/configs/balanced.txt wLTE',
-    'https://raw.githubusercontent.com/OceaniaVPN/StekloVPN/main/configs/whitelist.txt',
-    'https://raw.githubusercontent.com/gooseteam-hackers/GooseVPN/refs/heads/main/configs/plus.txt wLTE',
-    'https://raw.githubusercontent.com/zieng2/wl/refs/heads/main/vless_universal.txt',
-    'https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/refs/heads/main/WHITE-CIDR-RU-all.txt',
-    'https://raw.githubusercontent.com/flaafix/AetrisVPN-white-list-lite/refs/heads/main/AetrisVPN.txt',
-    'https://etoneya.su/whitelist',
-    'https://vpn.akres.fun/bwl',
-    'https://raw.githubusercontent.com/Maskkost93/kizyak-vpn-4.0/refs/heads/main/kizyakbeta6.txt LTE',
-    'https://gitverse.ru/api/repos/gidro/white/raw/branch/master/subscription.txt',
-    'https://gitverse.ru/api/repos/Pizduk/PizdukVPN/raw/branch/master/WlSubPiz.txt',
-    'https://gitverse.ru/api/repos/Pizduk/PizdukVPN/raw/branch/master/WLAutoPiz.txt',
-    'https://gitverse.ru/api/repos/272/wl/raw/branch/master/whitelist',
-    'https://gitverse.ru/api/repos/Pizduk/PizdukVPN/raw/branch/master/WaHapp',
-    
-    # Additional high-quality sources
-    'https://sub.vlessfo.ru/vlessforu/working_configs.txt',  # added by user request (2026-11-03)
-    'https://raw.githubusercontent.com/solovyov-jenya2004/all_subs/refs/heads/main/sources.txt',
-    'https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/refs/heads/main/BLACK_VLESS_RUS.txt',
-    'https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/refs/heads/main/BLACK_SS+All_RUS.txt',
+    'https://github.com/theakres/VPN/raw/main/all',
+    # igareck/vpn-configs-for-russia: the four useful root lists.
+    # Empty files, duplicate exports and BLACK_VLESS_RUS_mobile.txt (1/144)
+    # are deliberately excluded.
+    'https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_SS+All_RUS.txt',
+    'https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt',
+    'https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS.txt',
+    'https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_SS_WEAK_DPI_RUS.txt',
+    # FLAT447/v2ray-lists: the two small curated text lists yielded 4 new
+    # stable hosts in the 2026-11-27 targeted GitHub search.
+    'https://raw.githubusercontent.com/FLAT447/v2ray-lists/main/BLACK_FULL.txt',
+    'https://raw.githubusercontent.com/FLAT447/v2ray-lists/main/WHITE_FULL.txt',
 ]
 
 PASSES = int(os.environ.get('VPN_PASSES', '3'))
@@ -97,7 +83,8 @@ RU_SNI_HINTS = (
     'sberbank.ru', 'sber.ru', 'tinkoff.ru', 'tbank.ru', 'vtb.ru',
     'x5.ru', '5post-gate.x5.ru', 'magnit.ru', 'auchan.ru',
     # operators
-    'mts.ru', 'megafon.ru', 'beeline.ru', 'tele2.ru',
+    'mts.ru', 'megafon.ru', 'beeline.ru', 'tele2.ru', 't2.ru', 'rostelecom.ru',
+    'tbank.ru', 'wb.ru', 'sberbank.ru', 'gosuslugi.ru', 'habr.com', 'hh.ru',
 )
 
 # --- Russia mobile edition ------------------------------------------------
@@ -114,6 +101,13 @@ GEO_CACHE = os.environ.get('VPN_GEO_CACHE', 'true').lower() in ('1', 'true', 'ye
 FETCH_TIMEOUT = float(os.environ.get('VPN_FETCH_TIMEOUT', '25'))
 FETCH_RETRIES = int(os.environ.get('VPN_FETCH_RETRIES', '1'))
 FETCH_WORKERS = int(os.environ.get('VPN_FETCH_WORKERS', '12'))
+
+# --- v3 live Russia hunter -------------------------------------------------
+AUTO_DISCOVER = os.environ.get('VPN_AUTO_DISCOVER', '0').lower() not in ('0', 'false', 'no')
+SOURCES_TTL = int(os.environ.get('VPN_SOURCES_TTL', '14400'))
+RU_SIEVE_MAX = int(os.environ.get('VPN_RU_SIEVE_MAX', '600'))
+GITHUB_FRESH_DAYS = int(os.environ.get('VPN_GITHUB_FRESH_DAYS', '7'))
+GITHUB_TOKEN = (os.environ.get('VPN_GITHUB_TOKEN') or os.environ.get('GITHUB_TOKEN') or '').strip()
 
 
 def desktop_dir():
